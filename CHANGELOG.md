@@ -5,6 +5,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.2] - 2026-12-07
+
+### Changed
+
+- `cmd/go-errs-wrap` imports `unger.software/go-astvisit` v0.1.0 instead of
+  `github.com/ungerik/go-astvisit` (same package under its new module path).
+  This also raises `golang.org/x/tools` to v0.53.0. The `go-errs` module
+  itself is unchanged.
+
 ## [1.3.1] - 2026-11-16
 
 Documentation only, no behavior changes.
@@ -203,6 +212,7 @@ Documentation only, no behavior changes.
 
 Initial stable release.
 
+[1.3.2]: https://github.com/domonda/go-errs/compare/v1.3.1...v1.3.2
 [1.3.1]: https://github.com/domonda/go-errs/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/domonda/go-errs/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/domonda/go-errs/compare/v1.1.0...v1.2.0

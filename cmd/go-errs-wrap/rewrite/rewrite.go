@@ -19,8 +19,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ungerik/go-astvisit"
 	"golang.org/x/tools/go/ast/astutil"
+	"unger.software/go-astvisit"
 
 	"github.com/domonda/go-errs"
 )

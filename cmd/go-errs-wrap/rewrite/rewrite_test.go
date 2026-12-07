@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/ungerik/go-astvisit"
+	"unger.software/go-astvisit"
 )
 
 func TestIsDeferErrsWrap(t *testing.T) {

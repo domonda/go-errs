@@ -12,7 +12,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/ungerik/go-astvisit"
+	"unger.software/go-astvisit"
 )
 
 // funcInfo holds information about a function needed to generate
