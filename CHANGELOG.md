@@ -5,6 +5,41 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.3] - 2026-12-11
+
+Documentation and CLI help text only, no library behavior changes.
+
+### Changed
+
+- Streamlined `README.md` into a concise overview with quick-reference tables
+  and added coverage of the `ReplaceIfIs`, `ReplaceIfIsNot`, `ReplaceIfType`,
+  and `ReplaceIfNotType` helpers.
+- Improved readability across `docs/` with decision tables for secret redaction,
+  panic recovery, and configuration variables, structured CLI sections in
+  `docs/reference/go-errs-wrap.md`, and updated package and function godoc
+  comments.
+
+### Fixed
+
+- Fixed broken `#type-sentinel` anchor and directory-only links in `docs/`.
+- Updated rendered call-stack, parameter-quoting, struct, and truncation
+  examples across `README.md`, `docs/`, and `config.go` to match the current
+  checkout-independent paths and `go-pretty` formatting.
+- Fixed redaction examples using `errs.Printer.WithPrintFuncFor` to unwrap
+  pointers and interfaces before matching, and updated `FormatFunctionCall`
+  override examples to keep `errs.Printer` redaction and `FormatParamMaxLen`
+  truncation active.
+- Corrected Sentry `StackTrace()` documentation to reflect that `StackTrace()`
+  returns the full captured call stack up to `MaxCallStackFrames` rather than
+  one frame per wrapper.
+- Corrected `go-errs-wrap` documentation and `-help` text for `-minvariadic`,
+  `-validate` with misplaced `//#wrap-result-err` markers, and `KeepSecret`
+  preservation when renaming parameters.
+- Clarified `MessageWithoutCallStacks`, `Context` helpers, `Secret` vs
+  `KeepSecret`, `Sentinel` vs `IsErrNotFound`, `formatError`, and
+  `WrapWith*FuncParams` stack reuse behavior in docs and godoc, and removed an
+  orphaned `FormatFunctionCall` doc comment in `format.go`.
+
 ## [1.3.2] - 2026-12-07
 
 ### Changed
@@ -212,6 +247,7 @@ Documentation only, no behavior changes.
 
 Initial stable release.
 
+[1.3.3]: https://github.com/domonda/go-errs/compare/v1.3.2...v1.3.3
 [1.3.2]: https://github.com/domonda/go-errs/compare/v1.3.1...v1.3.2
 [1.3.1]: https://github.com/domonda/go-errs/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/domonda/go-errs/compare/v1.2.0...v1.3.0
