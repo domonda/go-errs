@@ -27,11 +27,16 @@ var (
 	// in error call stacks. It can be configured to customize formatting,
 	// mask secrets, or adapt types that don't implement pretty.Printable.
 	//
-	// Example - Masking sensitive data:
+	// Example - Masking sensitive data (unwrap pointers/interfaces first,
+	// because go-pretty calls PrintFuncFor before dereferencing):
 	//
 	//	func init() {
 	//	    errs.Printer = errs.Printer.WithPrintFuncFor(func(v reflect.Value) pretty.PrintFunc {
-	//	        if v.Kind() == reflect.String && strings.Contains(v.String(), "secret") {
+	//	        rv := v
+	//	        for (rv.Kind() == reflect.Pointer || rv.Kind() == reflect.Interface) && !rv.IsNil() {
+	//	            rv = rv.Elem()
+	//	        }
+	//	        if rv.Kind() == reflect.String && strings.Contains(rv.String(), "secret") {
 	//	            return func(w io.Writer) (int, error) {
 	//	                return fmt.Fprint(w, "`***REDACTED***`")
 	//	            }
@@ -47,22 +52,23 @@ var (
 
 	// FormatParamMaxLen is the maximum length in bytes for a single formatted
 	// parameter value in error call stacks. When a parameter's formatted
-	// representation exceeds this length, it will be truncated and suffixed
-	// with "…(TRUNCATED)".
+	// representation exceeds this length, it is truncated on a valid UTF-8
+	// boundary and suffixed with "…(TRUNCATED)".
 	//
-	// This prevents extremely large values (like long strings, big JSON blobs,
-	// or large data structures) from making error messages unreadable.
+	// Note that Printer applies go-pretty's per-element limits first
+	// (by default MaxStringLength: 200, MaxErrorLength: 2000, MaxSliceLength: 20);
+	// FormatParamMaxLen caps the total formatted length of a parameter.
 	//
 	// Default: 5000 bytes
 	//
 	// Example:
 	//
-	//	errs.FormatParamMaxLen = 100 // Limit to 100 bytes
+	//	errs.FormatParamMaxLen = 40 // Limit to 40 bytes
 	//
 	//	func ProcessData(data string) (err error) {
 	//	    defer errs.WrapWithFuncParams(&err, data)
-	//	    // If data is 200 bytes, error will show:
-	//	    // ProcessData("first 100 bytes of data…(TRUNCATED)")
+	//	    // If formatted data exceeds 40 bytes, error shows:
+	//	    // ProcessData(`first 39 bytes…(TRUNCATED))
 	//	    return validateData(data)
 	//	}
 	FormatParamMaxLen = 5000

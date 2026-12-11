@@ -9,28 +9,9 @@ import (
 	"strings"
 )
 
-// FormatFunctionCall formats a function call with parameters using go-pretty.
-//
-// Types can implement pretty.Stringer, pretty.Printable, or pretty.PrintableWithResult
-// from github.com/domonda/go-pretty to customize their representation in error call
-// stacks and other formatted output.
-//
-// Example:
-//
-//	type SensitiveData struct {
-//	    value string
-//	}
-//
-//	func (SensitiveData) PrettyString() string {
-//	    return "***REDACTED***"
-//	}
-//
-// Since go-pretty handles recursive checking in nested struct fields,
-// types are properly formatted at any nesting level.
-
 // formatError formats an error with its call stack and function parameters.
 // It unwraps the error chain and builds a formatted string showing:
-//   - The root error message
+//   - The outermost non-call-stack error message
 //   - Each function call with its parameters (if wrapped with WrapWithFuncParams)
 //   - The file and line number for each call
 func formatError(err error) string {
@@ -140,6 +121,16 @@ func funcPackagePath(fn string) string {
 // Types implementing pretty.PrintableWithResult, pretty.Printable,
 // or pretty.Stringer will use their respective methods,
 // and this works recursively for nested structs.
+//
+// Example custom type redaction:
+//
+//	type SensitiveData struct {
+//	    value string
+//	}
+//
+//	func (SensitiveData) PrettyString() string {
+//	    return "***REDACTED***"
+//	}
 //
 // FormatFunctionCall is a function variable that can be changed
 // to globally configure the formatting of function calls.
