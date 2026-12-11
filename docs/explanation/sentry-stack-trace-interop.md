@@ -1,61 +1,61 @@
 # Sentry Stack-Trace Interop
 
 This explains why the wrapper types expose a `StackTrace() []uintptr` method,
-how `sentry-go` finds it, and what the design deliberately avoids. For the task
-recipe see
-[send-stack-traces-to-sentry.md](../how-to/send-stack-traces-to-sentry.md).
+how `sentry-go` discovers it, and what the design deliberately avoids. For setup
+instructions, see
+[How to send stack traces to Sentry](../how-to/send-stack-traces-to-sentry.md).
 
 ## The problem
 
-`errs` already captures a precise call stack for every wrapped error (see
-[call-stacks-and-wrapper-types.md](call-stacks-and-wrapper-types.md)). But that
-stack lives behind an unexported wrapper and a package-private
-`CallStack() []uintptr` method. When you send such an error to Sentry with
-`hub.CaptureException(err)`, Sentry has no idea the stack is there. The event
-shows up with only the message, or with the shallow stack of the Sentry SDK
-call site — not the real origin of the error.
+`errs` already captures a full call stack (up to `MaxCallStackFrames` frames)
+for every wrapped error (see
+[Call stacks and wrapper types](call-stacks-and-wrapper-types.md)). Internally,
+that stack is stored on an unexported wrapper type and accessed via a
+`CallStack() []uintptr` method — which is not a convention `sentry-go` looks
+for. Without a matching method, calling `hub.CaptureException(err)` reports only
+the error message (or the shallow stack of the Sentry SDK call site) instead of
+the error's true origin.
 
-Sentry cannot import this package and call `CallStack()`: that is not part of
-any shared interface, and wiring per-project glue code to translate our stack
-into Sentry's format is exactly the kind of boilerplate the library exists to
-remove.
+Sentry cannot import `go-errs` to check for `CallStack()`, and requiring every
+service to write adapter code to translate stacks into Sentry's format is
+exactly the boilerplate this library aims to eliminate.
 
 ## How `sentry-go` discovers a stack
 
-`sentry.ExtractStacktrace` does not depend on any one error library. It reflects
-on the error's concrete type and looks for a method with one of three names,
-established by three popular libraries:
+`sentry.ExtractStacktrace` does not depend on any single error library. It
+reflects on the error's concrete type and looks for a method matching one of
+three names established by widely used Go error packages:
 
-```
-method name        convention from
-───────────        ───────────────
-StackTrace()       pkg/errors
-StackFrames()      go-errors/errors
-GetStackTracer()   pingcap/errors
-```
+| Method name | Convention from |
+| --- | --- |
+| `StackTrace()` | `pkg/errors` |
+| `StackFrames()` | `go-errors/errors` |
+| `GetStackTracer()` | `pingcap/errors` |
 
-It then reads program counters out of the returned slice, accepting either a
-bare `uintptr` element or a struct element exposing a `ProgramCounter` or `PC`
-field.
+It then reads program counters from the returned slice, accepting either bare
+`uintptr` elements or struct elements with a `ProgramCounter` or `PC` field.
 
 ## The approach
 
-`errs` implements the simplest of those shapes — the `pkg/errors` one:
+`errs` implements the simplest of those shapes — the `pkg/errors` convention:
 
 ```go
 func (w *withCallStack) StackTrace() []uintptr {
-    return slices.Clone(w.callStack)
+	return slices.Clone(w.callStack)
 }
 ```
 
-It returns the raw program counters already captured at wrap time, in the order
-`runtime.Callers` produced them (innermost first). The slice is a copy, matching
-the `pkg/errors` contract, so a consumer that reorders it in place cannot corrupt
-the error's stored call stack. Because
-`withCallStackFuncParams` embeds `withCallStack`, the method is promoted, so
-both wrapper types satisfy the probe. Every error from `New`, `Errorf`,
-`WrapWithCallStack`, and the `WrapWith*FuncParams` family is therefore picked up
-by Sentry automatically:
+It returns the full slice of raw program counters captured at wrap time (up to
+`MaxCallStackFrames`), ordered innermost first as returned by `runtime.Callers`.
+Notice that while `Error()` prints only the top frame of each wrapper,
+`StackTrace()` hands Sentry the complete captured stack. The returned slice is a
+copy — matching the `pkg/errors` contract — so a consumer that reorders it in
+place cannot mutate the error's stored stack.
+
+Because `withCallStackFuncParams` embeds `withCallStack`, the method is
+promoted automatically, so both wrapper types satisfy Sentry's probe. Every
+error produced by `New`, `Errorf`, `WrapWithCallStack`, `WrapWithCallStackSkip`,
+and the `WrapWith*FuncParams` family works out of the box:
 
 ```
 errs.New / Errorf / WrapWith*  ──►  *withCallStack(FuncParams)
@@ -67,32 +67,29 @@ errs.New / Errorf / WrapWith*  ──►  *withCallStack(FuncParams)
                             Sentry event with the real call stack
 ```
 
-No import of `sentry-go`, `pkg/errors`, or any other library is added to
-`go-errs`. The whole integration is one method that happens to match a name
-Sentry already probes for.
+No import of `sentry-go`, `pkg/errors`, or any other third-party package is
+added to `go-errs`. The entire integration is one method matching a name Sentry
+already probes for.
 
 ## Trade-offs
 
-- **Reflection contract, not a compile-time one.** The link between our method
-  and Sentry is a method name discovered by reflection. If `sentry-go` ever
-  renamed or dropped `StackTrace`-style probing, this would silently stop
-  working. A compile-time interface guard
-  (`_ interface{ StackTrace() []uintptr } = &withCallStack{}`) protects *our*
-  side of the contract, but not Sentry's expectation of the name.
-- **Method-name overloading.** `StackTrace() []uintptr` exists purely for tool
-  interop; `CallStack() []uintptr` remains the package's own accessor. Two
-  methods return the same data under two names — a small redundancy that buys a
-  zero-dependency integration.
-- **`pkg/errors` shape, not the richer `Frame` shape.** Returning bare
-  `uintptr`s (rather than resolved frames) is the least Sentry needs and keeps
-  capture cheap. Sentry resolves the PCs itself, in-process, where they are
-  still meaningful.
-- **In-process only.** Program counters are meaningful only in the running
-  binary. The integration works because Sentry resolves them before the process
-  exits; the PCs are not portable across builds or machines.
+- **Reflection contract, not a compile-time interface.** The link between
+  `go-errs` and `sentry-go` is a method name discovered via reflection. If
+  `sentry-go` ever dropped `StackTrace` probing, this would stop working
+  silently. A compile-time check
+  (`var _ interface{ StackTrace() []uintptr } = &withCallStack{}`) guards *our*
+  side of the contract, though not Sentry's.
+- **Two accessor names.** `StackTrace() []uintptr` exists purely for external
+  interop while `CallStack() []uintptr` remains the package's internal accessor.
+  That small redundancy buys a zero-dependency integration.
+- **Bare `uintptr` slice rather than resolved frames.** Returning raw program
+  counters is the minimum Sentry needs and keeps capture cheap; Sentry resolves
+  them in-process while symbols are available.
+- **In-process resolution only.** Program counters are only meaningful inside
+  the running binary, so they are not portable across builds or machines.
 
 ## Related
 
-- [call-stacks-and-wrapper-types.md](call-stacks-and-wrapper-types.md) — where the PCs come from
-- [send-stack-traces-to-sentry.md](../how-to/send-stack-traces-to-sentry.md) — how to use it
-- [api.md](../reference/api.md#sentry-interop) — the interop section of the API reference
+- [Call stacks and wrapper types](call-stacks-and-wrapper-types.md) — how program counters are captured
+- [How to send stack traces to Sentry](../how-to/send-stack-traces-to-sentry.md) — usage and troubleshooting
+- [Package API reference: Sentry interop](../reference/api.md#sentry-interop)

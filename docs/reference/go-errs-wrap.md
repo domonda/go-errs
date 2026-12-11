@@ -1,30 +1,30 @@
 # `go-errs-wrap` CLI Reference
 
-`go-errs-wrap` is a code-transformation tool that manages
-`defer errs.Wrap*` statements in Go source files. It can remove them, replace
-them with freshly generated statements that match each function's current
-parameters, or insert them into functions that lack one.
+`go-errs-wrap` is a code-transformation CLI that manages `defer errs.Wrap*`
+statements in Go source files. It can insert missing wrap statements, replace
+outdated ones to match each function's current parameters, validate them in CI,
+or remove them.
 
 ## Installation
 
-`go-errs-wrap` is the module `github.com/domonda/go-errs/cmd/go-errs-wrap`
-and needs `go-errs` v1.1.0 or newer in your module, so add `go-errs` first:
+`go-errs-wrap` is a separate module (`github.com/domonda/go-errs/cmd/go-errs-wrap`)
+and requires `go-errs` v1.1.0 or newer in your module. Add `go-errs` first:
 
 ```bash
 go get github.com/domonda/go-errs@latest
 go get -tool github.com/domonda/go-errs/cmd/go-errs-wrap@latest
 ```
 
-Run it with `go tool go-errs-wrap`, or install the `go-errs-wrap` binary
-from within your module with `go install github.com/domonda/go-errs/cmd/go-errs-wrap`.
-Older `go-errs` versions still contain the tool's packages, which makes its
-import ambiguous, and without a `go-errs` requirement the tool's own
-requirement on `go-errs` can't be resolved.
-`go install github.com/domonda/go-errs/cmd/go-errs-wrap@latest` does not work:
-the tool's module replaces `go-errs` with its local checkout.
+Run it with `go tool go-errs-wrap`, or install a standalone binary from within
+your module using `go install github.com/domonda/go-errs/cmd/go-errs-wrap`.
 
-To keep the tool's dependencies, like `golang.org/x/tools`, out of your
-module's `go.mod`, add the tool to a separate tools module file instead:
+> **Why two steps?** Older `go-errs` versions still contained the tool's
+> packages (causing ambiguous imports), and direct
+> `go install github.com/domonda/go-errs/cmd/go-errs-wrap@latest` fails because
+> the tool's `go.mod` uses a local `replace` directive for `go-errs`.
+
+To keep the tool's dependencies (such as `golang.org/x/tools`) out of your main
+`go.mod`, track it in a separate tools modfile:
 
 ```bash
 mkdir tools && (cd tools && go mod init example.com/yourmodule/tools)
@@ -39,133 +39,157 @@ go tool -modfile=tools/go.mod go-errs-wrap insert ./...
 go-errs-wrap <command> [options] <path>
 ```
 
-`<command>` is one of `remove`, `replace`, or `insert`. Options must come
-before `<path>`; any argument after it is an error. `<path>` is a single
-`.go` file or a directory. A directory processes the Go package in it. A trailing
-`/...` (or a bare `...`, or `\...` on Windows) processes all packages below the directory.
-Files are selected like the `go` command selects them: `main` packages are
-included, while a directory skips files that need custom build tags and files
-whose names start with `.` or `_`, which are only processed when passed as
-`<path>` themselves. A trailing `/...` also skips `testdata`, `vendor` and
-`node_modules` directories, directories starting with `.` or `_`, directories
-that the module's `go.mod` ignores, and nested modules. Unlike the `go` command,
-`/...` on a directory that is not within a module, like the root of a repository
-with several modules and a `go.work` file but no `go.mod`, processes all modules
-below it; `go.work` is not read.
+`<command>` must be `insert`, `replace`, or `remove`. All options must appear
+**before** `<path>`; any argument after `<path>` is an error.
+
+### Path and file selection
+
+`<path>` can be:
+
+- **A single `.go` file** — processes only that file. Passing a `*_test.go` file
+  is an error.
+- **A directory** — processes the Go package in that directory (including `main`
+  packages), skipping `*_test.go` files, files requiring custom build tags, and
+  files starting with `.` or `_` (pass such non-test files explicitly as
+  `<path>` to process them).
+- **A recursive pattern** (`dir/...`, bare `...`, or `dir\...` on Windows) —
+  processes all packages below the directory, also skipping `testdata`,
+  `vendor`, `node_modules`, directories starting with `.` or `_`, directories
+  ignored by `go.mod`, and nested modules. Unlike the `go` command, `/...` on a
+  directory outside any module (such as a multi-module repo root with only
+  `go.work`) processes all modules below it; `go.work` is not read.
 
 ## Commands
 
-| Command   | Description                                                        |
-| --------- | ----------------------------------------------------------------- |
-| `remove`  | Remove all `defer errs.Wrap*` statements and `//#wrap-result-err` marker comments |
-| `replace` | Replace existing `defer errs.Wrap*` statements and `//#wrap-result-err` markers with freshly generated code that matches each function's parameters |
-| `insert`  | Insert a `defer errs.Wrap*` at the first line of every function that has a named error result and does not already have one (followed by a blank line) |
+| Command | Description |
+| --- | --- |
+| `insert` | Insert `defer errs.Wrap*` on the first line of every function with a named error result that does not already have one (followed by a blank line) |
+| `replace` | Replace existing `defer errs.Wrap*` statements and `//#wrap-result-err` markers with freshly generated code matching each function's current parameters |
+| `remove` | Remove all `defer errs.Wrap*` statements and `//#wrap-result-err` marker comments |
 
 ## Options
 
-| Option          | Description                                          |
-| --------------- | --------------------------------------------------- |
-| `-out <path>`   | Write results to `<path>` instead of modifying the source in place. A directory source produces a copy of the directory, or of the whole directory tree with `/...`, in which only the rewritten Go files differ; version control metadata (`.git`, `.hg`, `.svn`), symbolic links to directories and special files are not copied, and `<path>` must not be the source directory, be within it or contain it. Symbolic links to directories in an existing `<path>` must not lead outside of it. An empty `<path>` is an error. A file source is written to `<path>` if it ends in `.go`, otherwise into the directory `<path>`, which is created if missing; that output file must not be the source file. Ignored when `-validate` is set. |
-| `-minvariadic`  | Always emit the specialized `WrapWithNFuncParams` variant instead of preserving an existing variadic `WrapWithFuncParams` call |
-| `-validate`     | Dry-run: modify nothing, report issues to stderr, exit `1` if any are found. For CI |
-| `-verbose`      | Print progress to stdout                            |
-| `-help`         | Show usage and exit                                 |
+| Option | Description |
+| --- | --- |
+| `-out <path>` | Write results to `<path>` instead of modifying source files in place (see [Output behavior (`-out`)](#output-behavior--out) below). Ignored when `-validate` is set. |
+| `-minvariadic` | In `replace`, convert existing variadic `WrapWithFuncParams` calls (with 0–10 parameters) to specialized `WrapWithNFuncParams` variants instead of preserving them as variadic. (`insert` and `//#wrap-result-err` markers always emit specialized variants for 0–10 parameters.) |
+| `-validate` | Dry run: modify nothing, report issues to stderr, and exit `1` if any are found. Intended for CI. |
+| `-verbose` | Print progress to stdout. |
+| `-help` | Show usage and exit `0`. |
 
-Only files ending in `.go` are transformed; `*_test.go` files are never
-processed: a directory skips them, and passing one as `<path>` is an error.
+### Output behavior (`-out`)
+
+- An empty path (`-out ""`) is an error (preventing accidental in-place edits
+  from unset shell variables).
+- **Directory source:** produces a copy of the directory (or the full directory
+  tree with `/...`) where only rewritten Go files differ. Version-control
+  metadata (`.git`, `.hg`, `.svn`), symlinks to directories, and special files
+  are skipped. `<path>` must not be, lie inside, or contain the source
+  directory, and symlinks inside an existing `<path>` must not point outside it.
+- **File source:** writes to `<path>` if it ends in `.go` (and is not an
+  existing directory), otherwise writes the file into the directory `<path>`
+  (creating it if needed). The output file must not be the source file.
 
 ### What `-validate` checks per command
 
-| Command   | `-validate` reports                                    |
-| --------- | ------------------------------------------------------ |
-| `remove`  | any `defer errs.Wrap*` statements or markers still present |
-| `replace` | any wrap statements whose parameters are out of date   |
-| `insert`  | any functions with a named error result but no wrap    |
+| Command | `-validate` fails if it finds |
+| --- | --- |
+| `insert` | Any function with a named error result that lacks a wrap statement |
+| `replace` | Any wrap statement whose parameters are out of date, any unexpanded `//#wrap-result-err` marker, or (with `-minvariadic`) any 0–10 parameter variadic call |
+| `remove` | Any remaining `defer errs.Wrap*` statement or `//#wrap-result-err` marker |
 
 ## Exit codes
 
-| Code | Meaning                                                         |
-| ---- | -------------------------------------------------------------- |
-| `0`  | Success — operation completed, or `-validate` found no issues   |
-| `1`  | Error — validation found issues, or a bad argument / missing file |
-| `2`  | Invalid option, like an unknown flag or a flag without its value |
+| Code | Meaning |
+| --- | --- |
+| `0` | Success — operation completed, or `-validate` found no issues |
+| `1` | Error — validation found issues, bad argument, or file/rewrite error |
+| `2` | Invalid option (unknown flag or flag missing its value) |
 
-## Generated statement selection
+## Generated statement selection and imports
 
-`replace` and `insert` choose the wrap function from the parameter count:
+`insert` and `replace` pick the wrap function from the number of named (non-`_`)
+parameters:
 
 - 0 parameters → `defer errs.WrapWith0FuncParams(&err)`
 - 1 parameter → `defer errs.WrapWith1FuncParam(&err, p0)`
 - 2–10 parameters → `defer errs.WrapWithNFuncParams(&err, …)`
-- 11+ parameters → variadic `defer errs.WrapWithFuncParams(&err, …)`
+- 11+ parameters → `defer errs.WrapWithFuncParams(&err, …)`
 
-`&err` uses the function's actual named error result. A missing
-`github.com/domonda/go-errs` import is added automatically and the imports are
-then grouped with `goimports`. Otherwise the rewritten file is formatted like
-`gofmt`, keeping its existing import groups. A `go-errs` import that nothing
-uses anymore after the rewrite is removed.
+`&err` uses the function's actual named error result (the last one if there are
+multiple).
 
-Statements reference `go-errs` by the name of its import in the file, and
-`replace` keeps the name an existing statement uses. Where a receiver, type
-parameter, parameter or local declaration shadows the name of the import, and in
-a file without `go-errs` import, the new statements share one name that is free
-in all of them and is neither the name of another import nor declared at package
-level in a file or test file of the package: `errs`, else `goerrs`, `goerrs2` and
-so on. `go-errs` is imported under that name, so a file imports it at most once
-more.
+**Import management:**
+
+- A missing `github.com/domonda/go-errs` import is added automatically and
+  imports are grouped with `goimports`. When no import is added, rewritten files
+  are formatted like `gofmt`, keeping existing import groups intact.
+- Any `go-errs` import that becomes unused after a rewrite is removed.
+- Generated statements reuse the file's existing `go-errs` import name (and
+  `replace` preserves the name used by an existing statement). If a receiver,
+  type parameter, parameter, result, or local declaration shadows that name — or
+  the file does not yet import `go-errs` — the tool picks one unshadowed name
+  free across all new statements, other imports, and package-level declarations
+  (including test files): `errs`, then `goerrs`, `goerrs2`, and so on.
 
 ## The `//#wrap-result-err` marker
 
-Instead of writing a `defer errs.Wrap*` line by hand, you can drop a marker
-comment on its own line inside a function:
+Instead of writing a `defer errs.Wrap*` line by hand, place a marker comment on
+its own line inside a function:
 
 ```go
 func LoadFile(path string) (data []byte, err error) {
-    //#wrap-result-err
-    return nil, nil
+	//#wrap-result-err
+	return nil, nil
 }
 ```
 
-`replace` turns each marker into the correct statement for that function, and
-`remove` deletes markers along with real wrap statements. A marker that is not
-inside a function is left in place with a warning to stderr.
+`replace` expands each marker into the matching `defer errs.Wrap*` statement,
+and `remove` deletes markers alongside wrap statements. A marker outside a
+function (or inside a function without a named error result) is left in place
+with a warning to stderr.
 
 ## Secret preservation
 
-`replace` preserves parameters already wrapped in `errs.KeepSecret(...)`, so a
-secret you mark once stays redacted across regenerations. Omitting a sensitive
-parameter entirely does **not** survive — `replace` re-adds it — so wrap it with
-`KeepSecret` instead. See
-[redact-sensitive-parameters.md](../how-to/redact-sensitive-parameters.md).
+`replace` preserves parameters wrapped in `errs.KeepSecret(...)`, so secrets
+marked once stay redacted across regenerations. Omitting a sensitive parameter
+does **not** survive (`replace` re-adds it), so wrap it with `KeepSecret`
+instead. See
+[How to redact sensitive parameters](../how-to/redact-sensitive-parameters.md).
 
 ## Examples
 
 ```bash
-# Insert wrap statements into every function that is missing one
-go-errs-wrap insert ./pkg/...
+# Insert wrap statements into every function missing one
+go tool go-errs-wrap insert ./pkg/...
 
-# Update the parameters of existing wrap statements in one file
-go-errs-wrap replace ./pkg/mypackage/file.go
+# Update existing wrap statements in one file
+go tool go-errs-wrap replace ./pkg/mypackage/file.go
+
+# Convert existing variadic calls to fixed-arity variants
+go tool go-errs-wrap replace -minvariadic ./pkg/...
 
 # Remove all wrap statements recursively
-go-errs-wrap remove ./pkg/...
+go tool go-errs-wrap remove ./pkg/...
 
 # Write results to a separate directory tree instead of editing in place
-go-errs-wrap insert -out ./output ./pkg/...
+go tool go-errs-wrap insert -out ./output ./pkg/...
 
 # CI: fail the build if any function is missing a wrap statement
-go-errs-wrap insert -validate ./pkg/...
+go tool go-errs-wrap insert -validate ./pkg/...
 ```
 
 ### Example transformation (`insert`)
 
-Input:
+Input (`example.go`):
 
 ```go
 package example
 
+import "context"
+
 func ProcessData(ctx context.Context, id string) (err error) {
-    return doWork(ctx, id)
+	return doWork(ctx, id)
 }
 ```
 
@@ -174,19 +198,23 @@ After `go-errs-wrap insert example.go`:
 ```go
 package example
 
-import "github.com/domonda/go-errs"
+import (
+	"context"
+
+	"github.com/domonda/go-errs"
+)
 
 func ProcessData(ctx context.Context, id string) (err error) {
-    defer errs.WrapWith2FuncParams(&err, ctx, id)
+	defer errs.WrapWith2FuncParams(&err, ctx, id)
 
-    return doWork(ctx, id)
+	return doWork(ctx, id)
 }
 ```
 
-`insert` skips functions without a named error result and functions that
-already have a wrap statement.
+`insert` skips functions without a named error result and functions that already
+have a `defer errs.Wrap*` statement.
 
 ## Related
 
-- [manage-wrapping-with-go-errs-wrap.md](../how-to/manage-wrapping-with-go-errs-wrap.md) — task recipes and a CI setup
-- [api.md](api.md) — the `WrapWith*FuncParams` functions the tool emits
+- [How to manage wrapping with `go-errs-wrap`](../how-to/manage-wrapping-with-go-errs-wrap.md) — task recipes and CI setup
+- [Package API reference](api.md) — the `WrapWith*FuncParams` functions emitted by the tool
