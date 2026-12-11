@@ -91,10 +91,10 @@ func (e *panickedAfterError) messageWithoutCallStacks() string {
 }
 
 // LogPanicWithFuncParams recovers any panic,
-// converts it to an error wrapped with the callstack
-// of the panic and the passed function parameter values
+// converts it to an error wrapped with debug.Stack()
+// and the function's call stack and parameter values,
 // and prints it with the prefix "LogPanicWithFuncParams: "
-// to the passed Logger.
+// to the non-nil Logger.
 // After logging, the original panic is re-panicked.
 func LogPanicWithFuncParams(log Logger, params ...any) {
 	p := recover()
@@ -111,10 +111,10 @@ func LogPanicWithFuncParams(log Logger, params ...any) {
 }
 
 // RecoverAndLogPanicWithFuncParams recovers any panic,
-// converts it to an error wrapped with the callstack
-// of the panic and the passed function parameter values
+// converts it to an error wrapped with debug.Stack()
+// and the function's call stack and parameter values,
 // and prints it with the prefix "RecoverAndLogPanicWithFuncParams: "
-// to the passed Logger.
+// to the non-nil Logger without re-panicking.
 func RecoverAndLogPanicWithFuncParams(log Logger, params ...any) {
 	p := recover()
 	if p == nil {
@@ -128,8 +128,10 @@ func RecoverAndLogPanicWithFuncParams(log Logger, params ...any) {
 }
 
 // RecoverPanicAsError recovers any panic,
-// converts it to an error wrapped with the callstack
-// of the panic and assigns it to the result error.
+// converts it to an error wrapped with debug.Stack(),
+// and assigns it to *result.
+// If *result is already non-nil, the new error's message includes
+// the earlier error's text while wrapping only the panic error.
 func RecoverPanicAsError(result *error) {
 	p := recover()
 	if p == nil {
@@ -145,9 +147,11 @@ func RecoverPanicAsError(result *error) {
 }
 
 // RecoverPanicAsErrorWithFuncParams recovers any panic,
-// converts it to an error wrapped with the callstack
-// of the panic and the passed function parameter values
-// and assigns it to the result error.
+// converts it to an error wrapped with debug.Stack()
+// and the function's call stack and parameter values,
+// and assigns it to *result.
+// If *result is already non-nil, the new error's message includes
+// the earlier error's text while wrapping only the panic error.
 func RecoverPanicAsErrorWithFuncParams(result *error, params ...any) {
 	p := recover()
 	if p == nil {

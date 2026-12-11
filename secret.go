@@ -4,8 +4,11 @@ import "fmt"
 
 // Secret is an interface that wraps a secret value
 // to prevent it from being logged or printed.
-// It implements pretty.Stringer to ensure secrets
-// are never revealed in error call stacks.
+//
+// The value returned by [KeepSecret] also implements pretty.Stringer
+// and fmt.GoStringer so secrets are never revealed in error call stacks
+// or %#v formatting. Custom implementations of Secret should also
+// implement PrettyString() string if passed to WrapWithFuncParams.
 type Secret interface {
 	// Secret returns the wrapped secret value.
 	Secret() any

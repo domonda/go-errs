@@ -1,11 +1,10 @@
 # Configuration Reference
 
-`errs` exposes a small set of package-level variables that control how call
-stacks and parameters are captured and rendered. Set them once at process start
-(for example in an `init` function or early in `main`) before errors are
-created; they are read whenever an error is formatted or captured. An error
-formats its message on its first `Error()` call and caches it, so changing a
-formatting variable after that call does not change that error's message.
+`errs` exposes five package-level variables that control how call stacks and
+function parameters are captured and rendered. Set them once at startup (for
+example in `init` or early in `main`) before creating errors. Each error renders
+its message on its first `Error()` call and caches it, so changing a formatting
+variable afterwards does not change already-rendered errors.
 
 All variables live in the `errs` package:
 
@@ -13,41 +12,42 @@ All variables live in the `errs` package:
 import "github.com/domonda/go-errs"
 ```
 
-## Contents
+## Overview
 
-- [`TrimFilePathPrefix`](#trimfilepathprefix)
-- [`MaxCallStackFrames`](#maxcallstackframes)
-- [`FormatParamMaxLen`](#formatparammaxlen)
-- [`Printer`](#printer)
-- [`FormatFunctionCall`](#formatfunctioncall)
+| Variable | Type | Default | Purpose |
+| --- | --- | --- | --- |
+| [`TrimFilePathPrefix`](#trimfilepathprefix) | `string` | `""` | Prefix trimmed from raw runtime file paths (empty = import-path form) |
+| [`MaxCallStackFrames`](#maxcallstackframes) | `int` | `32` | Maximum stack frames captured per wrap |
+| [`FormatParamMaxLen`](#formatparammaxlen) | `int` | `5000` | Maximum byte length of a single formatted parameter |
+| [`Printer`](#printer) | `*pretty.Printer` | `pretty.DefaultPrinter` limits | `go-pretty` printer used to format parameters |
+| [`FormatFunctionCall`](#formatfunctioncall) | `func(string, ...any) string` | `go-pretty` + truncation | Formats `fn(p0, p1, …)` lines in call stacks and `LogFunctionCall` |
 
 ---
 
 ## `TrimFilePathPrefix`
 
 ```go
-var TrimFilePathPrefix string
+var TrimFilePathPrefix = ""
 ```
 
-A prefix trimmed from the start of every file path shown in a rendered call
-stack.
+Prefix trimmed from the start of every file path shown in a rendered call stack.
 
-It is empty by default. With an empty prefix, call-stack file paths are shown in
-a checkout-independent import-path form (for example
-`github.com/domonda/go-errs/format.go`), reconstructed from each frame's package
-rather than the local filesystem path. That output is identical no matter where
-the module is checked out, whether it lives under `$GOPATH/src`, was built with
-`-trimpath`, or sits in an arbitrary directory.
+By default it is empty (`""`), which renders call-stack file paths in a
+checkout-independent import-path form (for example
+`github.com/domonda/go-errs/format.go` or `main/main.go`), reconstructed from
+each frame's package and filename. The output is identical regardless of where
+the repository is checked out, whether it lives under `$GOPATH/src`, or whether
+the binary was built with `-trimpath`.
 
-Set it to a non-empty prefix to instead trim that exact prefix from the raw
-runtime file path (the pre-v1.0.4 behavior):
+Set it to a non-empty string to trim that exact prefix from the raw runtime file
+path instead (the pre-v1.0.4 behavior):
 
 ```go
 errs.TrimFilePathPrefix = "/go/src/"
 ```
 
-**Type:** `string`
-**Default:** `""` (checkout-independent import-path form)
+- **Type:** `string`
+- **Default:** `""` (checkout-independent import-path form)
 
 ---
 
@@ -57,16 +57,17 @@ errs.TrimFilePathPrefix = "/go/src/"
 var MaxCallStackFrames = 32
 ```
 
-The maximum number of stack frames captured per wrap. Capture allocates a
+Maximum number of stack frames captured per wrap. Each capture allocates a
 `[]uintptr` of this length and fills it via `runtime.Callers`, so larger values
-trade memory for deeper stacks.
+trade memory for deeper stacks (which also affects how many frames `StackTrace()`
+reports to Sentry).
 
 ```go
 errs.MaxCallStackFrames = 64
 ```
 
-**Type:** `int`
-**Default:** `32`
+- **Type:** `int`
+- **Default:** `32`
 
 ---
 
@@ -76,72 +77,87 @@ errs.MaxCallStackFrames = 64
 var FormatParamMaxLen = 5000
 ```
 
-The maximum length, in bytes, of a single formatted parameter value in a
-rendered call stack. When a parameter's formatted representation exceeds this,
-it is truncated (on a valid-UTF-8 boundary) and suffixed with `…(TRUNCATED)`.
-This keeps large strings, JSON blobs, or data structures from making errors
-unreadable.
+Maximum length, in bytes, of a single formatted parameter value in a rendered
+call stack. If a parameter's formatted output exceeds `FormatParamMaxLen` bytes,
+it is truncated on a valid UTF-8 boundary and suffixed with `…(TRUNCATED)`.
+
+> **Interaction with `Printer`:** `errs.Printer` formats each parameter first
+> using `go-pretty`'s per-element limits (by default `MaxStringLength: 200`,
+> `MaxErrorLength: 2000`, `MaxSliceLength: 20`). `FormatParamMaxLen` caps the
+> total formatted output of the parameter — most relevant for large structs or
+> slices, when `FormatParamMaxLen` is set below `Printer.MaxStringLength`, or
+> when `Printer`'s limits are raised or disabled (`<= 0`).
 
 ```go
-errs.FormatParamMaxLen = 500
+errs.FormatParamMaxLen = 40
 
-func ProcessDocument(content string) (err error) {
-    defer errs.WrapWithFuncParams(&err, content)
-    // a 2KB content renders as:
-    // ProcessDocument("first 500 bytes…(TRUNCATED)")
-    return parseDocument(content)
+func ProcessOrder(o Order) (err error) {
+	defer errs.WrapWithFuncParams(&err, o)
+	// A large formatted struct is truncated at 40 bytes:
+	// ProcessOrder(Order{A:`alpha-value`;B:`beta-value…(TRUNCATED))
+	return saveOrder(o)
 }
 ```
 
-**Type:** `int`
-**Default:** `5000`
+- **Type:** `int`
+- **Default:** `5000` (bytes)
 
 ---
 
 ## `Printer`
 
 ```go
-var Printer *pretty.Printer
+var Printer = &pretty.Printer{
+	MaxStringLength: pretty.DefaultPrinter.MaxStringLength, // 200
+	MaxErrorLength:  pretty.DefaultPrinter.MaxErrorLength,  // 2000
+	MaxSliceLength:  pretty.DefaultPrinter.MaxSliceLength,  // 20
+}
 ```
 
 The `github.com/domonda/go-pretty` printer used to format each function
-parameter. It is created with go-pretty's default string/error/slice length
-limits. Parameters are formatted by checking, in priority order:
+parameter. By default, it checks each value against these interfaces in priority
+order:
 
 1. `pretty.PrintableWithResult` — `PrettyPrint(io.Writer) (int, error)`
 2. `pretty.Printable` — `PrettyPrint(io.Writer)`
 3. `pretty.Stringer` — `PrettyString() string`
 
-This works recursively for nested struct fields, so a type implementing any of
-these interfaces is formatted correctly even when embedded in another value.
+This applies recursively to nested struct fields, so a type implementing any of
+these interfaces formats cleanly wherever it appears.
 
-Replace the printer with `WithPrintFuncFor` to intercept formatting — for
-example to redact secrets by type, struct tag, or value pattern:
+Replace `errs.Printer` via `WithPrintFuncFor` to intercept formatting globally —
+for example, to redact secrets by type, struct tag, or value pattern. Because
+`go-pretty` calls `PrintFuncFor` **before** dereferencing pointers or
+interfaces, unwrap non-nil pointers and interfaces on a local copy before
+inspecting `Kind()` or `Type()`:
 
 ```go
 func init() {
-    errs.Printer = errs.Printer.WithPrintFuncFor(func(v reflect.Value) pretty.PrintFunc {
-        if v.Kind() == reflect.String && strings.Contains(v.String(), "secret") {
-            return func(w io.Writer) (int, error) {
-                return io.WriteString(w, "`***REDACTED***`")
-            }
-        }
-        return pretty.PrintFuncForPrintable(v) // fall back to default
-    })
+	errs.Printer = errs.Printer.WithPrintFuncFor(func(v reflect.Value) pretty.PrintFunc {
+		rv := v
+		for (rv.Kind() == reflect.Pointer || rv.Kind() == reflect.Interface) && !rv.IsNil() {
+			rv = rv.Elem()
+		}
+		if rv.Kind() == reflect.String && strings.Contains(rv.String(), "secret") {
+			return func(w io.Writer) (int, error) {
+				return io.WriteString(w, "`***REDACTED***`")
+			}
+		}
+		return pretty.PrintFuncForPrintable(v) // fall back to default interface checks
+	})
 }
 ```
 
-`WithPrintFuncFor` returns a **new** printer with the hook installed. Always
-return `pretty.PrintFuncForPrintable(v)` as the fallback so the default
-interface checks still apply to values your hook does not handle.
+`WithPrintFuncFor` returns a **new** `*pretty.Printer` with the hook installed.
+Always return `pretty.PrintFuncForPrintable(v)` as the fallback: returning `nil`
+disables `pretty.Printable*` and `pretty.Stringer` checks (which breaks
+`errs.KeepSecret` and custom `PrettyString` types).
 
-**Type:** `*pretty.Printer`
-**Default:** a `pretty.Printer` using `pretty.DefaultPrinter`'s length limits
+- **Type:** `*pretty.Printer`
+- **Default:** `MaxStringLength: 200`, `MaxErrorLength: 2000`, `MaxSliceLength: 20`
 
-See [secret-redaction-and-pretty-printing.md](../explanation/secret-redaction-and-pretty-printing.md)
-for the full model and
-[redact-sensitive-parameters.md](../how-to/redact-sensitive-parameters.md) for
-recipes.
+See [Secret redaction and pretty-printing](../explanation/secret-redaction-and-pretty-printing.md)
+and [How to redact sensitive parameters](../how-to/redact-sensitive-parameters.md).
 
 ---
 
@@ -151,29 +167,40 @@ recipes.
 var FormatFunctionCall = func(function string, params ...any) string { … }
 ```
 
-A function variable that renders a function call as pseudo-syntax
-(`functionName(param1, param2, …)`) for the parameter lines of a call stack.
-The default implementation formats each parameter with [`Printer`](#printer) and
-truncates any result longer than [`FormatParamMaxLen`](#formatparammaxlen).
+Function variable that renders a function call as pseudo-syntax
+(`functionName(param1, param2, …)`) for call-stack frames with parameters. The
+default implementation formats each parameter with [`Printer`](#printer) and
+truncates results exceeding [`FormatParamMaxLen`](#formatparammaxlen) bytes.
 
-Reassign it to change formatting globally:
+Reassign it to replace formatting globally. Format parameters through
+[`Printer`](#printer) and enforce [`FormatParamMaxLen`](#formatparammaxlen) so
+`PrettyString()`/`PrintFuncFor` secret redaction and parameter truncation stay
+active — bypassing `errs.Printer` (for example with `fmt.Sprintf`) silently
+disables `go-pretty` redaction and truncation:
 
 ```go
 errs.FormatFunctionCall = func(function string, params ...any) string {
-    return fmt.Sprintf("%s(%v)", function, params)
+	parts := make([]string, len(params))
+	for i, p := range params {
+		s := errs.Printer.Sprint(p)
+		if len(s) > errs.FormatParamMaxLen {
+			s = string(bytes.ToValidUTF8([]byte(s[:errs.FormatParamMaxLen]), nil)) + "…(TRUNCATED)"
+		}
+		parts[i] = s
+	}
+	return fmt.Sprintf("%s(%s)", function, strings.Join(parts, ", "))
 }
 ```
 
 `FormatFunctionCall` is also used by
-[`LogFunctionCall`](api.md#func-logfunctioncalllogger-logger-function-string-params-any),
-which logs a formatted call to a [`Logger`](api.md#type-logger-interface).
+[`LogFunctionCall`](api.md#func-logfunctioncalllogger-logger-function-string-params-any).
 
-**Type:** `func(function string, params ...any) string`
-**Default:** go-pretty-based formatter with `FormatParamMaxLen` truncation
+- **Type:** `func(function string, params ...any) string`
+- **Default:** `go-pretty`-based formatter with `FormatParamMaxLen` truncation
 
 ---
 
 ## Related
 
-- [api.md](api.md) — the full package API
-- [Secret redaction](../explanation/secret-redaction-and-pretty-printing.md)
+- [Package API reference](api.md) — every exported symbol
+- [Secret redaction and pretty-printing](../explanation/secret-redaction-and-pretty-printing.md)

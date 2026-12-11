@@ -1,25 +1,26 @@
 # Secret Redaction and Pretty-Printing
 
 This explains how `errs` keeps sensitive values out of error call stacks, the
-priority order it uses to format parameters, and why redaction survives nesting.
-For recipes see
-[redact-sensitive-parameters.md](../how-to/redact-sensitive-parameters.md).
+interface priority order used to format parameters, and why redaction survives
+struct nesting. For practical recipes, see
+[How to redact sensitive parameters](../how-to/redact-sensitive-parameters.md).
 
 ## The problem
 
-The feature that makes this library useful — recording function parameters in
-error messages — is also a liability. A `defer errs.WrapWithFuncParams(&err, …)`
-in a `Login` or `ProcessPayment` function will happily print the password, API
-key, or card number straight into your logs and error tracker. You need a way
-to record *that a parameter was present* without recording *its value*, and it
-has to hold even when the secret is buried inside a struct you pass by value.
+The feature that makes `errs` useful — recording function parameters in error
+messages — can also become a security liability. A
+`defer errs.WrapWithFuncParams(&err, …)` inside `Login` or `ProcessPayment`
+will write a password, API key, or card number directly into your logs and error
+tracker unless prevented. You need a way to record *that a parameter was
+present* without revealing *its value*, including when the secret is nested
+inside a struct.
 
 ## The approach
 
-Parameters are not formatted with `fmt`. They go through a
-`github.com/domonda/go-pretty` [`Printer`](../reference/configuration.md#printer),
-which checks each value against three interfaces in priority order and uses the
-first that matches:
+Parameters are formatted with a `github.com/domonda/go-pretty`
+[`Printer`](../reference/configuration.md#printer) rather than `fmt`. By
+default, the printer checks each value against three interfaces in priority
+order and uses the first match:
 
 ```
 1. pretty.PrintableWithResult   PrettyPrint(io.Writer) (n int, err error)
@@ -27,26 +28,27 @@ first that matches:
 3. pretty.Stringer              PrettyString() string
 ```
 
-A type controls its own rendering by implementing any one of these. Redaction is
-just "render as a placeholder instead of the real value." There are three ways
-to reach that, from most local to most global:
+Any type can control its rendering by implementing one of these interfaces.
+Redaction is simply rendering a placeholder instead of the real value. Three
+mechanisms support this, from most local to most global:
 
 ### 1. `KeepSecret` at the call site
 
-`errs.KeepSecret(val)` wraps a single value in a `Secret`. The wrapper's
-`String()` and `PrettyString()` both return `***REDACTED***`, and `Secret()`
-hands back the original value when you genuinely need it:
+`errs.KeepSecret(val)` wraps a value in a `Secret` whose `String()` and
+`PrettyString()` return `***REDACTED***`, whose `GoString()` returns
+`<type>(***REDACTED***)`, and whose `Secret()` returns the original value when
+you need it:
 
 ```go
 defer errs.WrapWithFuncParams(&err, username, errs.KeepSecret(password))
 // renders: Login(`admin`, ***REDACTED***)
 ```
 
-Use it when a parameter is sensitive at *this* call site.
+Use this when a value is sensitive at a specific call site.
 
 ### 2. A `PrettyString()` method on your own type
 
-If a type is *always* secret, make redaction intrinsic to it:
+If a type is *always* secret, make redaction part of the type itself:
 
 ```go
 type APIKey string
@@ -54,62 +56,71 @@ type APIKey string
 func (APIKey) PrettyString() string { return "***REDACTED***" }
 ```
 
-Now every `APIKey` is redacted everywhere it is formatted, with nothing needed
-at the call site.
+Every `APIKey` is then redacted wherever it is formatted, with no extra work at
+each call site and no dependency on `go-pretty`.
 
-### 3. A `PrintFuncFor` hook on the `Printer`
+### 3. A `PrintFuncFor` hook on `errs.Printer`
 
-For types you do not own, or global rules (a struct tag, a value pattern, a
-third-party type), install a hook:
+For third-party types you do not own, or for global rules (struct tags, value
+patterns), install a hook on `errs.Printer`:
 
 ```go
 errs.Printer = errs.Printer.WithPrintFuncFor(func(v reflect.Value) pretty.PrintFunc {
-    if v.Kind() == reflect.String && looksSensitive(v.String()) {
-        return func(w io.Writer) (int, error) { return io.WriteString(w, "`***REDACTED***`") }
-    }
-    return pretty.PrintFuncForPrintable(v) // fall back to default
+	rv := v
+	for (rv.Kind() == reflect.Pointer || rv.Kind() == reflect.Interface) && !rv.IsNil() {
+		rv = rv.Elem()
+	}
+	if rv.Kind() == reflect.String && looksSensitive(rv.String()) {
+		return func(w io.Writer) (int, error) {
+			return io.WriteString(w, "`***REDACTED***`")
+		}
+	}
+	return pretty.PrintFuncForPrintable(v) // preserve Printable/Stringer checks
 })
 ```
 
-The hook runs for *every* value before the interface checks, so it can override
-or extend the defaults. Returning `pretty.PrintFuncForPrintable(v)` for values
-you do not handle preserves the standard behaviour.
+The hook runs for *every* value once **before** `go-pretty` dereferences
+pointers or interfaces and before the interface checks — which is why redaction
+hooks must unwrap non-nil pointers and interfaces on a local copy (`rv`) before
+inspecting `Kind()` or `Type()` (otherwise `*User`, `*string`, or values inside
+`any`/`map[string]any` would bypass the hook). Always return
+`pretty.PrintFuncForPrintable(v)` with the original `v` for values your hook
+does not handle — returning `nil` skips `pretty.Printable*` and
+`pretty.Stringer` checks, which would break `errs.KeepSecret` and custom
+`PrettyString` types.
 
 ### Why nesting is covered
 
-go-pretty walks composite values recursively and applies the same interface
-checks (and the same hook) to each field. So a secret nested inside a struct you
-pass as a parameter is still redacted:
+`go-pretty` walks composite values recursively and applies the same interface
+checks (and any `PrintFuncFor` hook) to every field. A secret nested inside a
+struct parameter is still redacted automatically:
 
 ```
-ProcessData(User{Name: `ann`, Password: ***REDACTED***})
-                                        └─ redacted even though User was passed whole
+ProcessData(User{Name:`ann`;Password:***REDACTED***})
+                                     └─ redacted even though User was passed whole
 ```
 
-You do not have to intercept the outer struct — redaction attaches to the
-sensitive leaf wherever it appears.
+You do not need to intercept the outer struct — redaction follows the sensitive
+leaf wherever it appears.
 
 ## Trade-offs
 
-- **Opt-in, not opt-out.** Nothing is redacted by default. A value leaks unless
-  someone wrapped it, gave its type a `PrettyString`, or installed a hook. The
-  `PrintFuncFor` hook exists to convert that into an opt-out policy (redact
-  anything matching a rule) when you need defense in depth.
-- **`KeepSecret` marks the call site, not the type.** It is precise but must be
-  repeated at each call. That precision is also why
-  [`go-errs-wrap replace`](../reference/go-errs-wrap.md) preserves `KeepSecret`
-  wrappers rather than regenerating them away: the tool cannot infer which
-  parameters are sensitive, so it keeps the annotation you wrote. An omitted
-  parameter, by contrast, is re-added — which is why wrapping beats omitting.
-- **The hook runs on every value.** A `PrintFuncFor` that does expensive work
-  per value adds cost to every rendered error. Keep it a cheap predicate and let
-  the default path handle the rest.
-- **Redaction is a formatting concern, not encryption.** `Secret()` still
-  returns the real value, and the value is still in memory and passed to the
-  wrapped function. This protects logs and error trackers, not the process.
+- **Opt-in, not opt-out.** Nothing is redacted by default; a value is printed
+  unless wrapped with `KeepSecret`, given a `PrettyString` (or `PrettyPrint`)
+  method, or matched by a `PrintFuncFor` hook. Use `PrintFuncFor` when you want
+  defense-in-depth global rules.
+- **`KeepSecret` marks the call site, not the type.** It is explicit, which is
+  why [`go-errs-wrap replace`](../reference/go-errs-wrap.md) preserves
+  `KeepSecret` wrappers across regenerations. An omitted parameter, by contrast,
+  is re-added — which is why wrapping beats omitting.
+- **The hook runs on every formatted value.** Keep `PrintFuncFor` predicates
+  fast and fall back to `pretty.PrintFuncForPrintable(v)` for everything else.
+- **Redaction is formatting, not encryption.** `Secret()` still returns the
+  original value in memory, and the real value is still passed to the wrapped
+  function. Redaction protects logs and error trackers, not process memory.
 
 ## Related
 
-- [redact-sensitive-parameters.md](../how-to/redact-sensitive-parameters.md) — the three recipes in task form
-- [configuration.md](../reference/configuration.md#printer) — the `Printer` variable and `WithPrintFuncFor`
-- [api.md](../reference/api.md#secrets) — `Secret` and `KeepSecret`
+- [How to redact sensitive parameters](../how-to/redact-sensitive-parameters.md) — step-by-step recipes
+- [Configuration reference: `Printer`](../reference/configuration.md#printer) — `Printer` and `WithPrintFuncFor`
+- [Package API reference: Secrets](../reference/api.md#secrets) — `Secret` and `KeepSecret`

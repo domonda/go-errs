@@ -74,7 +74,9 @@ func Replace(sourcePath, outPath string, recursive, minVariadic, validate bool, 
 // If outPath is empty, files are modified in place.
 // If outPath is specified, results are written there instead.
 // If recursive is true, subdirectories are processed recursively.
-// If minVariadic is true, always use specialized WrapWithNFuncParams functions.
+// minVariadic is accepted for symmetry with Replace; Insert always emits
+// specialized WrapWith0FuncParams through WrapWith10FuncParams for 0-10
+// parameters and variadic WrapWithFuncParams for 11+ parameters.
 // If validate is true, no files are modified; instead, missing insertions
 // are reported to stderr and the function returns an error if any are found.
 // When validate is true, outPath is ignored.

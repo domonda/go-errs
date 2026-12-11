@@ -1,11 +1,14 @@
-// Package errs provides Go 1.13+ compatible error wrapping with call stacks and function parameters.
+// Package errs provides standard-library compatible error wrapping with
+// call stacks and function parameters.
 //
-// This package extends the standard library's error handling with:
-//   - Automatic call stack capture for error context
-//   - Function parameter tracking for detailed debugging
-//   - Helper functions for common error patterns (NotFound, context errors)
+// This package extends standard error handling with:
+//   - Automatic call-stack capture with checkout-independent file paths
+//   - Function parameter tracking and secret redaction for detailed debugging
+//   - Stripping call stacks and parameters via [MessageWithoutCallStacks] (callers still decide which error classes may be shown to clients)
+//   - Helpers for not-found errors, error replacement, context errors, and logging decisions
 //   - Panic recovery and conversion to errors
-//   - Iterator support for Go 1.23+
+//   - Sentry stack-trace interop without a dependency on sentry-go
+//   - Standard library [iter.Seq] and [iter.Seq2] iterator helpers
 //
 // Basic usage:
 //

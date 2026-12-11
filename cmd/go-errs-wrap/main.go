@@ -30,11 +30,11 @@ Options must come before the path. See go-errs-wrap -help for details.
 	-validate      Dry run mode: check for issues without modifying files. Reports issues
 	               to stderr and exits with error code 1 if any are found. Useful for CI
 	               validation to ensure code quality standards are met.
-	               - remove: checks if any defer errs.Wrap statements exist
-	               - replace: checks if any defer errs.Wrap statements need updating
+	               - remove: checks if any defer errs.Wrap statements or //#wrap-result-err markers exist
+	               - replace: checks if any defer errs.Wrap statements or //#wrap-result-err markers need updating
 	               - insert: checks if any functions are missing defer errs.Wrap
-	-minvariadic   Use specialized WrapWithNFuncParams functions instead of
-	               preserving existing variadic WrapWithFuncParams calls
+	-minvariadic   In replace, convert existing variadic WrapWithFuncParams calls (0-10 params)
+	               to specialized WrapWithNFuncParams functions
 	-verbose       Print progress information
 	-help          Show help message
 
@@ -259,12 +259,12 @@ Options:
   -validate       Dry run mode: check for issues without modifying files. Reports issues
                   to stderr and exits with error code 1 if any are found. Useful for CI
                   validation to ensure code quality standards are met.
-                  - remove: checks if any defer errs.Wrap statements exist
-                  - replace: checks if any defer errs.Wrap statements need updating
+                  - remove: checks if any defer errs.Wrap statements or //#wrap-result-err markers exist
+                  - replace: checks if any defer errs.Wrap statements or //#wrap-result-err markers need updating
                   - insert: checks if any functions are missing defer errs.Wrap
                   Note: -out option is ignored when -validate is used.
-  -minvariadic    Use specialized WrapWithNFuncParams functions instead of
-                  preserving existing variadic WrapWithFuncParams calls
+  -minvariadic    In replace, convert existing variadic WrapWithFuncParams calls
+                  (0-10 params) to specialized WrapWithNFuncParams functions
   -verbose        Print progress information
   -help           Show help message
 
