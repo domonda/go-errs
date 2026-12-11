@@ -50,9 +50,12 @@ go tool go-errs-wrap replace ./...
 ```
 
 `replace` also expands `//#wrap-result-err` marker comments into wrap statements
-and **preserves** any parameter already wrapped in `errs.KeepSecret(...)`. Drop
-a marker comment on its own line inside a function when you want `replace` to
-generate the defer line for you:
+and **preserves** any parameter already wrapped in `errs.KeepSecret(...)` by
+matching its parameter name. If you rename a sensitive parameter (for example
+`password` → `pwd`), `replace` cannot match the old name and emits the renamed
+parameter unwrapped — audit the diff and re-wrap renamed secrets with
+`errs.KeepSecret(...)`. Drop a marker comment on its own line inside a function
+when you want `replace` to generate the defer line for you:
 
 ```go
 func LoadFile(path string) (data []byte, err error) {
@@ -94,8 +97,10 @@ go tool go-errs-wrap insert -validate ./...
 The other commands support `-validate` as well:
 
 - `replace -validate` fails if any wrap statement is out of date, any
-  `//#wrap-result-err` marker remains unexpanded, or (with `-minvariadic`) any
-  0–10 parameter call is still variadic.
+  `//#wrap-result-err` marker inside a function with a named error result
+  remains unexpanded (markers outside a function or without a named error result
+  emit a stderr warning instead of failing validation), or (with `-minvariadic`)
+  any 0–10 parameter call is still variadic.
 - `remove -validate` fails if any `defer errs.Wrap*` statement or
   `//#wrap-result-err` marker still exists.
 

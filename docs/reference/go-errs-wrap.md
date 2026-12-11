@@ -95,7 +95,7 @@ go-errs-wrap <command> [options] <path>
 | Command | `-validate` fails if it finds |
 | --- | --- |
 | `insert` | Any function with a named error result that lacks a wrap statement |
-| `replace` | Any wrap statement whose parameters are out of date, any unexpanded `//#wrap-result-err` marker, or (with `-minvariadic`) any 0–10 parameter variadic call |
+| `replace` | Any wrap statement whose parameters are out of date, any unexpanded `//#wrap-result-err` marker inside a function with a named error result (misplaced markers outside a function or without a named error result only warn to stderr), or (with `-minvariadic`) any 0–10 parameter variadic call |
 | `remove` | Any remaining `defer errs.Wrap*` statement or `//#wrap-result-err` marker |
 
 ## Exit codes
@@ -151,11 +151,13 @@ with a warning to stderr.
 
 ## Secret preservation
 
-`replace` preserves parameters wrapped in `errs.KeepSecret(...)`, so secrets
-marked once stay redacted across regenerations. Omitting a sensitive parameter
-does **not** survive (`replace` re-adds it), so wrap it with `KeepSecret`
-instead. See
-[How to redact sensitive parameters](../how-to/redact-sensitive-parameters.md).
+`replace` preserves parameters wrapped in `errs.KeepSecret(...)` by matching the
+parameter's identifier name, so secrets marked once stay redacted across
+regenerations as long as the parameter keeps its name. If you rename a secret
+parameter, `replace` emits the new name unwrapped — re-wrap it with
+`errs.KeepSecret(...)` and audit the diff. Omitting a sensitive parameter does
+**not** survive (`replace` re-adds it), so wrap it with `KeepSecret` instead.
+See [How to redact sensitive parameters](../how-to/redact-sensitive-parameters.md).
 
 ## Examples
 
